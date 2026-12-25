@@ -1,9 +1,11 @@
 #include "config.hpp"
+#include "counter.hpp"
 #include "csv_parser.hpp"
+#include "event_logger.hpp"
+#include "pipeline.hpp"
 
 #include <exception>
 #include <iostream>
-#include "counter.hpp"
 #include <string_view>
 
 int main(int argc, char* argv[]) {
@@ -12,6 +14,7 @@ int main(int argc, char* argv[]) {
             minijudge::run_counter_demo();
             return 0;
         }
+
         const auto cli = minijudge::parse_command_line(argc, argv);
 
         if (cli.help_requested) {
@@ -23,10 +26,10 @@ int main(int argc, char* argv[]) {
             cli.config.input_path,
             cli.config.total_resources);
 
-        // Temporary summary until the judging pipeline is implemented.
-        std::cout << "jobs=" << input.jobs.size()
-                  << " rejected=" << input.capacity_rejected_jobs.size()
-                  << '\n';
+        // Time zero: after reading input, right before the threads start.
+        minijudge::EventLogger logger;
+        minijudge::run_pipeline(cli.config, input, logger);
+        logger.write_csv(cli.config.output_dir / "events.csv");
         return 0;
 
     } catch (const std::exception& error) {
