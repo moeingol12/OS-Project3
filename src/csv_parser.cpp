@@ -1,10 +1,12 @@
 
 #include "csv_parser.hpp"
 
+#include <charconv>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <algorithm>
 
@@ -38,18 +40,14 @@ std::int64_t parse_integer(
             "' at line " + std::to_string(line_number));
     }
 
-    std::size_t parsed = 0;
     std::int64_t result = 0;
 
-    try {
-        result = std::stoll(value, &parsed);
-    } catch (const std::exception&) {
-        throw std::runtime_error(
-            "Invalid integer in column '" + column +
-            "' at line " + std::to_string(line_number));
-    }
+    const char* begin = value.data();
+    const char* end = begin + value.size();
 
-    if (parsed != value.size()) {
+    const auto [ptr, error] = std::from_chars(begin, end, result);
+
+    if (error != std::errc{} || ptr != end) {
         throw std::runtime_error(
             "Invalid integer in column '" + column +
             "' at line " + std::to_string(line_number));
