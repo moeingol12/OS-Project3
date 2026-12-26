@@ -1,0 +1,2 @@
+input,rejected,completed,accepted,bad_reads,reads,elapsed_ms,full_elapsed_ms,throughput,mean_queue_ms,mean_resource_ms,mean_commit_wait_ms,workers,queue,slots,cpu,mem,gpu,mode,board
+200,0,200,100,0,59,194.404,202.907,1028.785,4.361,0.246,6.089,8,1,3,8,16,2,slots,global
