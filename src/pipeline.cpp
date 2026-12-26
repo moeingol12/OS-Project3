@@ -1,6 +1,7 @@
 #include "pipeline.hpp"
 
 #include "bounded_queue.hpp"
+#include "resource_manager.hpp"
 #include "slot_limiter.hpp"
 
 #include <chrono>
@@ -40,6 +41,7 @@ void work(
     const JudgeMode mode,
     BoundedQueue& queue,
     SlotLimiter& slots,
+    ResourceManager& resources,
     EventLogger& logger) {
 
     while (true) {
@@ -55,8 +57,9 @@ void work(
 
         if (mode == JudgeMode::Slots) {
             slots.acquire(job.id, worker_id);
+        } else {
+            resources.acquire(need, job.id, worker_id);
         }
-        // Multi mode: resource acquisition will be added here.
 
         logger.log("run_start", job.id, worker_id);
         std::this_thread::sleep_for(std::chrono::milliseconds(job.duration_ms));
@@ -64,6 +67,8 @@ void work(
 
         if (mode == JudgeMode::Slots) {
             slots.release(job.id, worker_id);
+        } else {
+            resources.release(need, job.id, worker_id);
         }
     }
 }
@@ -77,6 +82,7 @@ void run_pipeline(
 
     BoundedQueue queue(config.queue_capacity, logger);
     SlotLimiter slots(config.slots, logger);
+    ResourceManager resources(config.total_resources, logger);
 
     const auto producer_count = static_cast<std::size_t>(config.producers);
     const auto worker_count = static_cast<std::size_t>(config.workers);
@@ -85,7 +91,8 @@ void run_pipeline(
     for (std::size_t i = 0; i < worker_count; ++i) {
         workers.emplace_back(
             work, static_cast<std::int64_t>(i), config.mode,
-            std::ref(queue), std::ref(slots), std::ref(logger));
+            std::ref(queue), std::ref(slots),
+            std::ref(resources), std::ref(logger));
     }
 
     std::vector<std::jthread> producers;
