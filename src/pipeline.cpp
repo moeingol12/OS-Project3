@@ -42,11 +42,13 @@ void work(
     BoundedQueue& queue,
     SlotLimiter& slots,
     ResourceManager& resources,
+    Scoreboard& board,
     EventLogger& logger) {
 
     while (true) {
         const QueueItem item = queue.pop(worker_id);
         const Job& job = item.job;
+        const auto dequeued_at = Clock::now();
 
         if (job.id == kStopId) {
             break;
@@ -61,21 +63,44 @@ void work(
             resources.acquire(need, job.id, worker_id);
         }
 
+        const auto run_started_at = Clock::now();
         logger.log("run_start", job.id, worker_id);
         std::this_thread::sleep_for(std::chrono::milliseconds(job.duration_ms));
         logger.log("run_end", job.id, worker_id);
+        const auto run_ended_at = Clock::now();
 
         if (mode == JudgeMode::Slots) {
             slots.release(job.id, worker_id);
         } else {
             resources.release(need, job.id, worker_id);
         }
+
+        // Commit only after the slot or resources are free again.
+        board.commit(ResultRow{
+            .job = job,
+            .worker = worker_id,
+            .queue_ms = millis_between(item.submitted_at, dequeued_at),
+            .resource_ms = millis_between(dequeued_at, run_started_at),
+            .run_ms = millis_between(run_started_at, run_ended_at),
+            .total_ms = millis_between(item.submitted_at, run_ended_at)});
+    }
+}
+
+void read_board(
+    const std::stop_token stop,
+    const std::int64_t reader_id,
+    const std::int64_t read_ms,
+    Scoreboard& board) {
+
+    while (!stop.stop_requested()) {
+        board.read(reader_id, read_ms);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 }
 
 } // namespace
 
-void run_pipeline(
+RunStats run_pipeline(
     const Config& config,
     const CsvParseResult& input,
     EventLogger& logger) {
@@ -83,16 +108,27 @@ void run_pipeline(
     BoundedQueue queue(config.queue_capacity, logger);
     SlotLimiter slots(config.slots, logger);
     ResourceManager resources(config.total_resources, logger);
+    Scoreboard board(config.board, logger);
 
     const auto producer_count = static_cast<std::size_t>(config.producers);
     const auto worker_count = static_cast<std::size_t>(config.workers);
+
+    const auto started_at = Clock::now();
+
+    std::vector<std::jthread> readers;
+    for (std::int64_t i = 0; i < config.readers; ++i) {
+        readers.emplace_back([i, &config, &board](std::stop_token stop) {
+            read_board(stop, i, config.read_ms, board);
+        });
+    }
 
     std::vector<std::jthread> workers;
     for (std::size_t i = 0; i < worker_count; ++i) {
         workers.emplace_back(
             work, static_cast<std::int64_t>(i), config.mode,
             std::ref(queue), std::ref(slots),
-            std::ref(resources), std::ref(logger));
+            std::ref(resources),
+            std::ref(board), std::ref(logger));
     }
 
     std::vector<std::jthread> producers;
@@ -110,6 +146,21 @@ void run_pipeline(
     }
 
     workers.clear();     // join all workers
+    const auto workers_done_at = Clock::now();
+
+    for (auto& reader : readers) {
+        reader.request_stop();   // ask all first, then join
+    }
+    readers.clear();
+    const auto all_done_at = Clock::now();
+
+    return RunStats{
+        .rows = board.rows(),
+        .accepted = board.accepted(),
+        .reads = board.reads(),
+        .bad_reads = board.bad_reads(),
+        .elapsed_ms = millis_between(started_at, workers_done_at),
+        .full_elapsed_ms = millis_between(started_at, all_done_at)};
 }
 
 } // namespace minijudge

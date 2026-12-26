@@ -28,8 +28,14 @@ int main(int argc, char* argv[]) {
 
         // Time zero: after reading input, right before the threads start.
         minijudge::EventLogger logger;
-        minijudge::run_pipeline(cli.config, input, logger);
+        const auto stats = minijudge::run_pipeline(cli.config, input, logger);
         logger.write_csv(cli.config.output_dir / "events.csv");
+
+        // Temporary line until results.csv and summary.csv are written.
+        std::cout << "completed=" << stats.rows.size()
+                  << " accepted=" << stats.accepted
+                  << " reads=" << stats.reads
+                  << " bad_reads=" << stats.bad_reads << '\n';
         return 0;
 
     } catch (const std::exception& error) {
